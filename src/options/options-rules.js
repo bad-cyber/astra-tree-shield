@@ -1,4 +1,4 @@
-/* options-rules.js — Astra · Древо Щит · v0.7.2
+/* options-rules.js — Astra · Древо Щит · v0.7.4
    Управление пользовательскими правилами (siteOverrides, Ad DNA, белый и чёрный списки, импорт/экспорт).
 */
 import { DEFAULTS, loadConfig, saveConfig } from "../shared/config.js";
@@ -20,6 +20,7 @@ const MODULE_LABELS = {
   antiFingerprint: "Anti-Fingerprint",
   visibilitySpoof: "Анти-пауза видео",
   webrtcShield: "WebRTC IP",
+  blockScripts: "Блок скриптов (JS)",
   blockDownloads: "Блок загрузок",
 };
 

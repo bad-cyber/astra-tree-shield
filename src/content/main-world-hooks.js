@@ -199,6 +199,7 @@
       return arr;
     };
   }
+
   try {
     const hwDesc = Object.getOwnPropertyDescriptor(Navigator.prototype, "hardwareConcurrency");
     if (hwDesc && hwDesc.get) {
@@ -219,6 +220,28 @@
       });
     }
   } catch {}
+  // Мягкая нормализация WEBGL_debug_renderer_info (B63)
+  const isGeckoEngine = /firefox/i.test(navigator.userAgent || "");
+  const MASKED_GL_VENDOR = isGeckoEngine
+    ? "Mozilla"
+    : "Google Inc. (NVIDIA)";
+  const MASKED_GL_RENDERER = isGeckoEngine
+    ? "Mozilla -- ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 Direct3D11 vs_5_0 ps_5_0)"
+    : "ANGLE (NVIDIA, NVIDIA GeForce GTX 1650 Direct3D11 vs_5_0 ps_5_0, D3D11)";
+
+  const wrapWebglGetParameter = (Ctor) => {
+    if (!Ctor || !Ctor.prototype || !Ctor.prototype.getParameter) return;
+    const origGetParam = Ctor.prototype.getParameter;
+    Ctor.prototype.getParameter = function (pname) {
+      if (window.__astraAntiFpEnabled) {
+        if (pname === 0x9245) return MASKED_GL_VENDOR;
+        if (pname === 0x9246) return MASKED_GL_RENDERER;
+      }
+      return origGetParam.call(this, pname);
+    };
+  };
+  wrapWebglGetParameter(window.WebGLRenderingContext);
+  wrapWebglGetParameter(window.WebGL2RenderingContext);
 
   // === ЗАЩИТА ОТ WEBRTC IP-УТЕЧЕК (B61) ===
   const isPrivateOrLocalCandidate = (candStr) => {

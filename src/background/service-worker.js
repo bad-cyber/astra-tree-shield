@@ -1,5 +1,5 @@
-/* service-worker.js — Astra · Древо Щит · v0.7.2
-   Модульный роутер фоновых событий (stats.js, security.js, adblock-engine.js, tab-tracker.js, downloads-guard.js).
+/* service-worker.js — Astra · Древо Щит · v0.7.4
+   Модульный роутер фоновых событий (stats.js, security.js, adblock-engine.js, script-blocker.js, privacy-stripper.js, webrtc-policy.js, tab-tracker.js, downloads-guard.js).
 */
 import { Request } from '../../vendor/adblocker.bundle.js';
 import { loadConfig, getHostname, WHITELIST_DOMAINS, isHostInList } from '../shared/config.js';
@@ -9,6 +9,9 @@ import {
   getEngine, clearAdblockDnrRules, updateAdblockRules,
   applyUserBlocklist, syncStaticRulesetState
 } from './adblock-engine.js';
+import { syncSiteScriptBlockingRules } from './script-blocker.js';
+import { syncPrivacyStripperRules } from './privacy-stripper.js';
+import { syncWebrtcNetworkPolicy } from './webrtc-policy.js';
 import {
   getTabState, setTabState, clearTabData, resetTabAnalysis,
   getTabAnalysis, getEffectiveModulesForHost, recordDomBlocks,
@@ -59,11 +62,13 @@ initDownloadsGuard(safeNotify);
 chrome.tabs.onRemoved.addListener((id) => {
   clearTabData(id);
 });
-
 chrome.storage.onChanged.addListener(async (changes, area) => {
   if (area !== 'sync' || !changes.config) return;
   const nextCfg = await loadConfig();
   await syncStaticRulesetState(nextCfg);
+  await syncSiteScriptBlockingRules(nextCfg);
+  await syncPrivacyStripperRules(nextCfg);
+  await syncWebrtcNetworkPolicy(nextCfg);
   if (nextCfg.enabled && nextCfg.modules.ads) {
     updateAdblockRules();
   } else {
@@ -82,6 +87,9 @@ chrome.runtime.onInstalled.addListener(async () => {
   await chrome.storage.sync.set({ config: cfg });
   await resetDailyStatsIfNeeded();
   await syncStaticRulesetState(cfg);
+  await syncSiteScriptBlockingRules(cfg);
+  await syncPrivacyStripperRules(cfg);
+  await syncWebrtcNetworkPolicy(cfg);
   chrome.alarms.create('updateFilters', { periodInMinutes: 1440 });
   chrome.alarms.create('updateThreats', { periodInMinutes: 360 });
   chrome.alarms.create('updateHashes', { periodInMinutes: 1440 });
@@ -96,6 +104,9 @@ chrome.runtime.onStartup.addListener(async () => {
   registerContextMenus();
   const cfg = await loadConfig();
   await syncStaticRulesetState(cfg);
+  await syncSiteScriptBlockingRules(cfg);
+  await syncPrivacyStripperRules(cfg);
+  await syncWebrtcNetworkPolicy(cfg);
   applyUserBlocklist();
   updateAdblockRules();
   getEngine();
@@ -110,7 +121,6 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === 'updateThreats') updateThreatFeeds();
   if (alarm.name === 'updateHashes') updateMaliciousHashes();
 });
-
 chrome.webNavigation.onCommitted.addListener(async (details) => {
   if (details.frameId !== 0 || !details.tabId) return;
   resetTabAnalysis(details.tabId);
@@ -192,7 +202,6 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo, tab) => {
     }).catch(() => {});
   }
 });
-
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   (async () => {
     if (msg.type === 'GET_TAB_STATUS') {
@@ -258,7 +267,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const newWL = isBlockedNow ? userWhitelist.filter((h) => h !== msg.host) : userWhitelist;
       await chrome.storage.local.set({ userBlocklist: newList, userWhitelist: newWL });
       await applyUserBlocklist();
-
+      await syncSiteScriptBlockingRules();
+      await syncPrivacyStripperRules();
       const allTabs = await chrome.tabs.query({});
       for (const t of allTabs) {
         if (!t.id || !t.url?.startsWith('http')) continue;
@@ -296,6 +306,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       const newBL = isWLNow ? userBlocklist.filter((h) => h !== msg.host) : userBlocklist;
       await chrome.storage.local.set({ userWhitelist: newList, userBlocklist: newBL });
       await applyUserBlocklist();
+      await syncSiteScriptBlockingRules();
+      await syncPrivacyStripperRules();
 
       const allTabs = await chrome.tabs.query({});
       for (const t of allTabs) {

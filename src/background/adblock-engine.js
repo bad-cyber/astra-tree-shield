@@ -1,4 +1,4 @@
-// adblock-engine.js — Astra · Древо Щит · v0.7.2
+// adblock-engine.js — Astra · Древо Щит · v0.7.4
 // Движок @ghostery/adblocker, загрузка списков фильтров (реклама + трекеры) и управление правилами DNR.
 
 import { FiltersEngine } from '../../vendor/adblocker.bundle.js';
@@ -7,8 +7,18 @@ import { loadConfig } from '../shared/config.js';
 const ENGINE_CACHE_KEY = 'astra_adblocker_engine_v4';
 const CACHED_DOMAINS_KEY = 'cachedAdblockDomains';
 const FETCH_TIMEOUT_MS = 25000;
-const MAX_DYNAMIC_DOMAINS = 15000;
+const CHROMIUM_TARGET_DOMAINS = 15000;
+const GECKO_SAFE_DOMAINS = 4400;
+const RESERVED_DYNAMIC_SLOTS = 600;
 const u = (s) => s.replace(/\s+/g, '');
+
+function getMaxDynamicDomains() {
+  const apiLimit = Number(chrome.declarativeNetRequest?.MAX_NUMBER_OF_DYNAMIC_RULES);
+  if (Number.isFinite(apiLimit) && apiLimit > RESERVED_DYNAMIC_SLOTS) {
+    return Math.min(CHROMIUM_TARGET_DOMAINS, apiLimit - RESERVED_DYNAMIC_SLOTS);
+  }
+  return GECKO_SAFE_DOMAINS;
+}
 
 export const ID_RANGES = {
   USER_BLOCKLIST: { min: 10000,   max: 19999   },
@@ -54,13 +64,12 @@ const FILTER_MIRROR_GROUPS = [
     ],
   },
 ];
-
 const BASE_ADBLOCK_DOMAINS = [
   'an.yandex.ru', 'yabs.yandex.ru', 'awaps.yandex.ru', 'advertising.yandex.ru',
   'mc.yandex.ru', '://yandex.com', 'metrika.yandex.ru',
-  'vk.com', 'ads.vk.ru', 'ad.mail.ru', 'r.mail.ru', 'top-fwz1.mail.ru',
+  '://vk.com', 'ads.vk.ru', 'ad.mail.ru', 'r.mail.ru', 'top-fwz1.mail.ru',
   'googlesyndication.com', '://googlesyndication.com', 'googleadservices.com',
-  '://google.com', 'google-analytics.com', 'googletagmanager.com',
+  'googleads.g.doubleclick.net', 'google-analytics.com', 'googletagmanager.com',
   'adfox.ru', 'adriver.ru', 'doubleclick.net', 'criteo.com', 'criteo.net',
   'taboola.com', 'outbrain.com', 'mytarget.ru', 'adnxs.com', 'adsrvr.org',
   'smartadserver.com', 'rubiconproject.com', 'pubmatic.com', 'openx.net',
@@ -70,9 +79,10 @@ const BASE_ADBLOCK_DOMAINS = [
   'media.net', 'yieldmo.com', 'sharethrough.com', 'teads.tv',
   'scorecardresearch.com', 'quantserve.com', 'hotjar.com', 'mixpanel.com',
   'segment.io', 'segment.com', 'amplitude.com', 'clarity.ms', 'sentry.io',
-  'connect.facebook.net', 'facebook.com', '://bing.com', 'ads-twitter.com',
+  'connect.facebook.net', '://facebook.com', '://bing.com', 'ads-twitter.com',
   'trackersimulator.org', 'eviltracker.net', 'do-not-tracker.org', 'anon-stats.eff.org',
 ];
+
 const HARDCODED_AD_RULES = [
   { url: '||yandex.ru/an',                  types: ['script', 'sub_frame', 'xmlhttprequest', 'image'] },
   { url: '||an.yandex.ru^',                 types: ['script', 'sub_frame', 'xmlhttprequest', 'image'] },
@@ -80,8 +90,8 @@ const HARDCODED_AD_RULES = [
   { url: '||awaps.yandex.ru^',              types: ['script', 'xmlhttprequest', 'image'] },
   { url: '||advertising.yandex.ru^',        types: ['script', 'xmlhttprequest', 'image', 'sub_frame'] },
   { url: '||mc.yandex.ru^',                 types: ['script', 'xmlhttprequest', 'image', 'ping'] },
-  { url: '||://yandex.com^',               types: ['script', 'xmlhttprequest', 'image', 'ping'] },
-  { url: '||://vk.com',                   types: ['script', 'sub_frame', 'xmlhttprequest', 'image'] },
+  { url: '||://yandex.com^',                types: ['script', 'xmlhttprequest', 'image', 'ping'] },
+  { url: '||://vk.com^',                   types: ['script', 'sub_frame', 'xmlhttprequest', 'image'] },
   { url: '||ads.vk.ru^',                    types: ['script', 'sub_frame', 'xmlhttprequest', 'image'] },
   { url: '||ad.mail.ru^',                   types: ['script', 'sub_frame', 'xmlhttprequest', 'image'] },
   { url: '||r.mail.ru^',                    types: ['script', 'xmlhttprequest', 'image', 'ping'] },
@@ -89,7 +99,7 @@ const HARDCODED_AD_RULES = [
   { url: '||://googlesyndication.com^', types: ['script', 'sub_frame', 'xmlhttprequest', 'image'] },
   { url: '||googlesyndication.com^',        types: ['script', 'sub_frame', 'xmlhttprequest', 'image'] },
   { url: '||googleadservices.com^',         types: ['script', 'sub_frame', 'xmlhttprequest', 'image'] },
-  { url: '||://google.com^',         types: ['script', 'sub_frame', 'xmlhttprequest'] },
+  { url: '||googleads.g.doubleclick.net^',  types: ['script', 'sub_frame', 'xmlhttprequest'] },
   { url: '||google-analytics.com^',         types: ['script', 'xmlhttprequest', 'image', 'ping'] },
   { url: '||googletagmanager.com^',         types: ['script', 'xmlhttprequest', 'sub_frame'] },
   { url: '||adfox.ru^',                     types: ['script', 'sub_frame', 'xmlhttprequest', 'image'] },
@@ -124,7 +134,6 @@ const URL_PATTERN_RULES = [
   { urlFilter: '*/tracker^',      types: ['script', 'image', 'ping', 'xmlhttprequest'] },
   { urlFilter: '*/telemetry^',    types: ['xmlhttprequest', 'ping'] },
 ];
-
 let engine = null;
 let isUpdatingDb = false;
 
@@ -146,7 +155,8 @@ function base64ToUint8(base64) {
   }
   return bytes;
 }
-async function fetchFromMirrorGroup(mirrors, userAgent = 'Astra-Browser-Extension/0.7.2') {
+
+async function fetchFromMirrorGroup(mirrors, userAgent = 'Astra-Browser-Extension/0.7.4') {
   let lastError = null;
   for (const url of mirrors) {
     try {
@@ -190,7 +200,7 @@ export async function getEngine() {
 
   const texts = [];
   for (const group of FILTER_MIRROR_GROUPS) {
-    const res = await fetchFromMirrorGroup(group.mirrors, 'Astra-Browser-Extension/0.7.2');
+    const res = await fetchFromMirrorGroup(group.mirrors, 'Astra-Browser-Extension/0.7.4');
     if (res.text) texts.push(res.text);
   }
 
@@ -212,7 +222,6 @@ export async function getEngine() {
   console.log('[Astra] Движок анализатора собран и закеширован (Base64).');
   return engine;
 }
-
 const UNSAFE_RULE_MODIFIERS_RE = /\$(?:.*(?:document|elemhide|generichide|genericblock|popup|popunder|csp|removeparam|redirect|domain=|~third-party))/i;
 
 function extractDomain(line) {
@@ -230,7 +239,7 @@ function extractDomain(line) {
   if (UNSAFE_RULE_MODIFIERS_RE.test(line)) return null;
 
   const cleanRule = line.split('$')[0];
-  if (cleanRule.includes('/') || cleanRule.includes('*')) return null;
+  if (!cleanRule || cleanRule.includes('/') || cleanRule.includes('*')) return null;
 
   const match = cleanRule.match(/^\|\|([a-zA-Z0-9.-]+)\^?$/);
   if (!match) return null;
@@ -238,6 +247,45 @@ function extractDomain(line) {
   if (!d || d.length < 3 || d.includes('..') || d.startsWith('.') || d.endsWith('.')) return null;
   return d;
 }
+
+function buildDynamicRulesFromDomains(domainsArray) {
+  const rules = [];
+  let id = ID_RANGES.ADBLOCK_LIST.min;
+  for (const d of domainsArray) {
+    rules.push({
+      id: id++,
+      priority: 2,
+      action: { type: 'block' },
+      condition: {
+        urlFilter: `||${d}^`,
+        domainType: 'thirdParty',
+        resourceTypes: ['script', 'image', 'xmlhttprequest', 'sub_frame', 'stylesheet', 'ping', 'font', 'media', 'other'],
+      },
+    });
+  }
+
+  let hid = ID_RANGES.HARDCODED.min;
+  for (const r of HARDCODED_AD_RULES) {
+    rules.push({
+      id: hid++,
+      priority: 10,
+      action: { type: 'block' },
+      condition: { urlFilter: r.url, resourceTypes: r.types },
+    });
+  }
+
+  let pid = ID_RANGES.URL_PATTERNS.min;
+  for (const r of URL_PATTERN_RULES) {
+    rules.push({
+      id: pid++,
+      priority: 50,
+      action: { type: 'block' },
+      condition: { urlFilter: r.urlFilter || r.url, resourceTypes: r.types },
+    });
+  }
+  return rules;
+}
+
 export async function clearAdblockDnrRules() {
   try {
     const oldRules = await chrome.declarativeNetRequest.getDynamicRules();
@@ -261,13 +309,15 @@ export async function updateAdblockRules() {
   if (isUpdatingDb) return;
   isUpdatingDb = true;
 
+  const maxDynamicDomains = getMaxDynamicDomains();
+  const quotaScale = maxDynamicDomains / CHROMIUM_TARGET_DOMAINS;
   const domains = new Set(BASE_ADBLOCK_DOMAINS);
   let lastError = null;
   let succeededSources = 0;
 
   for (const group of FILTER_MIRROR_GROUPS) {
-    if (domains.size >= MAX_DYNAMIC_DOMAINS) break;
-    const res = await fetchFromMirrorGroup(group.mirrors, 'Astra-Browser-Extension/0.7.2');
+    if (domains.size >= maxDynamicDomains) break;
+    const res = await fetchFromMirrorGroup(group.mirrors, 'Astra-Browser-Extension/0.7.4');
     if (!res.text) {
       if (res.error) lastError = res.error;
       continue;
@@ -275,9 +325,9 @@ export async function updateAdblockRules() {
 
     succeededSources += 1;
     let addedInGroup = 0;
-    const groupLimit = group.quota || 4000;
+    const groupLimit = Math.max(250, Math.floor((group.quota || 4000) * quotaScale));
     for (const line of res.text.split(/\r?\n/)) {
-      if (domains.size >= MAX_DYNAMIC_DOMAINS || addedInGroup >= groupLimit) break;
+      if (domains.size >= maxDynamicDomains || addedInGroup >= groupLimit) break;
       const d = extractDomain(line.trim());
       if (d && !domains.has(d)) {
         domains.add(d);
@@ -296,61 +346,40 @@ export async function updateAdblockRules() {
     const cached = Array.isArray(stored[CACHED_DOMAINS_KEY]) ? stored[CACHED_DOMAINS_KEY] : [];
     if (cached.length > 0) {
       for (const d of cached) {
-        if (domains.size >= MAX_DYNAMIC_DOMAINS) break;
+        if (domains.size >= maxDynamicDomains) break;
         domains.add(d);
       }
     }
   }
 
   try {
-    const newRules = [];
-    let id = ID_RANGES.ADBLOCK_LIST.min;
-    for (const d of domains) {
-      newRules.push({
-        id: id++,
-        priority: 2,
-        action: { type: 'block' },
-        condition: {
-          urlFilter: `||${d}^`,
-          domainType: 'thirdParty',
-          resourceTypes: ['script', 'image', 'xmlhttprequest', 'sub_frame', 'stylesheet', 'ping', 'font', 'media', 'other'],
-        },
-      });
-    }
-
-    let hid = ID_RANGES.HARDCODED.min;
-    for (const r of HARDCODED_AD_RULES) {
-      newRules.push({
-        id: hid++,
-        priority: 10,
-        action: { type: 'block' },
-        condition: { urlFilter: r.url, resourceTypes: r.types },
-      });
-    }
-
-    let pid = ID_RANGES.URL_PATTERNS.min;
-    for (const r of URL_PATTERN_RULES) {
-      newRules.push({
-        id: pid++,
-        priority: 50,
-        action: { type: 'block' },
-        condition: { urlFilter: r.urlFilter || r.url, resourceTypes: r.types },
-      });
-    }
-
+    const domainList = Array.from(domains);
     const oldRules = await chrome.declarativeNetRequest.getDynamicRules();
     const toRemove = oldRules
       .filter((r) => !(r.id >= ID_RANGES.USER_BLOCKLIST.min && r.id <= ID_RANGES.USER_BLOCKLIST.max))
       .map((r) => r.id);
 
-    await chrome.declarativeNetRequest.updateDynamicRules({
-      removeRuleIds: toRemove,
-      addRules: newRules,
-    });
+    let appliedRules = buildDynamicRulesFromDomains(domainList);
+    try {
+      await chrome.declarativeNetRequest.updateDynamicRules({
+        removeRuleIds: toRemove,
+        addRules: appliedRules,
+      });
+    } catch (limitErr) {
+      if (domainList.length > GECKO_SAFE_DOMAINS) {
+        appliedRules = buildDynamicRulesFromDomains(domainList.slice(0, GECKO_SAFE_DOMAINS));
+        await chrome.declarativeNetRequest.updateDynamicRules({
+          removeRuleIds: toRemove,
+          addRules: appliedRules,
+        });
+      } else {
+        throw limitErr;
+      }
+    }
 
     await chrome.storage.local.set({
       lastAdblockUpdate: Date.now(),
-      adblockCount: newRules.length,
+      adblockCount: appliedRules.length,
       adblockStatus: lastError ? 'error' : 'ok',
       adblockError: lastError ? lastError.message : '',
     });

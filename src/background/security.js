@@ -1,4 +1,4 @@
-// security.js — Astra · Древо Щит · v0.7.0
+// security.js — Astra · Древо Щит · v0.7.4
 // Антифишинг-базы, агрегатор SHA-256 хэшей (B56), проверка возраста домена (RDAP) и комплексная оценка URL (B44).
 
 import {
@@ -8,6 +8,7 @@ import {
 import { fetchThreatFeeds, checkThreatFeed } from '../shared/reputation.js';
 
 const u = (s) => s.replace(/\s+/g, '');
+const MAX_CACHED_THREAT_HOSTS = 250000;
 let threatFeedSet = null;
 
 export async function getThreatSet() {
@@ -19,18 +20,39 @@ export async function getThreatSet() {
 
 export async function updateThreatFeeds() {
   try {
-    const feeds = await fetchThreatFeeds();
-    if (!feeds || feeds.length === 0) return;
+    const result = await fetchThreatFeeds();
+    const freshHosts = Array.isArray(result) ? result : (result?.hosts || []);
+    const okSources = Array.isArray(result) ? 1 : (result?.okSources || 0);
+    if (freshHosts.length === 0) return;
+
+    const { threatFeed: existingFeed = [] } = await chrome.storage.local.get('threatFeed');
+    const isFullRefresh = okSources >= 3 && freshHosts.length >= 20000;
+
+    let finalSet;
+    if (isFullRefresh || existingFeed.length === 0) {
+      finalSet = new Set(freshHosts.slice(0, MAX_CACHED_THREAT_HOSTS));
+    } else {
+      finalSet = new Set();
+      for (const h of freshHosts) {
+        if (finalSet.size >= MAX_CACHED_THREAT_HOSTS) break;
+        finalSet.add(h);
+      }
+      for (const h of existingFeed) {
+        if (finalSet.size >= MAX_CACHED_THREAT_HOSTS) break;
+        finalSet.add(h);
+      }
+    }
+
+    const finalList = Array.from(finalSet);
     await chrome.storage.local.set({
-      threatFeed: feeds,
+      threatFeed: finalList,
       threatFeedUpdated: Date.now(),
     });
-    threatFeedSet = new Set(feeds);
+    threatFeedSet = finalSet;
   } catch (e) {
     console.warn('[Astra] updateThreatFeeds:', e.message);
   }
 }
-
 export async function updateMaliciousHashes() {
   try {
     const cfg = await loadConfig();
@@ -90,6 +112,7 @@ export async function updateMaliciousHashes() {
     return { ok: false, error: e.message };
   }
 }
+
 async function saveDomainCache(cache) {
   const keys = Object.keys(cache);
   if (keys.length > 500) {
@@ -98,7 +121,6 @@ async function saveDomainCache(cache) {
   }
   await chrome.storage.local.set({ domainAgeCache: cache });
 }
-
 function getRegistrableDomain(hostname) {
   const parts = (hostname || '').toLowerCase().replace(/^www\./, '').split('.').filter(Boolean);
   if (parts.length <= 2) return parts.join('.');
@@ -157,6 +179,7 @@ export async function getDomainAge(hostname) {
     return { supported: false };
   }
 }
+
 export async function evaluateUrlSecurity(rawUrl) {
   const host = getHostname(rawUrl);
   const reasons = [];

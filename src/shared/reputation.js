@@ -1,52 +1,111 @@
-// reputation.js — Astra · Древо Щит · v0.6.3
-// Загрузка открытых баз фишинга/вредоносов (без ключей).
-// Интегрирован в security.js через updateThreatFeeds().
+// reputation.js — Astra · Древо Щит · v0.7.4
+// Загрузка открытых баз фишинга/вредоносов через резервные CDN-зеркала (без ключей и дубликатов).
 
 const u = (s) => s.replace(/\s+/g, "");
 
 const FEEDS = [
-  { name: "OpenPhish",    url: u("https: / / openphish.com / feed.txt"), isUrlList: true },
-  { name: "Spam404",      url: u("https: / / ://githubusercontent.com / Spam404 / lists / master / main-blacklist.txt"), isUrlList: false },
-  { name: "DigitalSide",  url: u("https: / / ://githubusercontent.com / davidonzo / Threat-Intel / master / lists / latestdomains.txt"), isUrlList: false },
-  { name: "PhishingArmy", url: u("https: / / phishing.army / download / phishing_army_blocklist.txt"), isUrlList: false },
+  {
+    name: "OpenPhish",
+    isUrlList: true,
+    mirrors: [
+      u("https: / / openphish.com / feed.txt"),
+      u("https: / / cdn.jsdelivr.net / gh / openphish / public_feed@main / feed.txt"),
+    ],
+  },
+  {
+    name: "Spam404",
+    isUrlList: false,
+    mirrors: [
+      u("https: / / cdn.jsdelivr.net / gh / Spam404 / lists@master / main-blacklist.txt"),
+      u("https: / / fastly.jsdelivr.net / gh / Spam404 / lists@master / main-blacklist.txt"),
+      u("https: / / ://githubusercontent.com / Spam404 / lists / master / main-blacklist.txt"),
+    ],
+  },
+  {
+    name: "DigitalSide",
+    isUrlList: false,
+    mirrors: [
+      u("https: / / cdn.jsdelivr.net / gh / davidonzo / Threat-Intel@master / lists / latestdomains.txt"),
+      u("https: / / fastly.jsdelivr.net / gh / davidonzo / Threat-Intel@master / lists / latestdomains.txt"),
+      u("https: / / ://githubusercontent.com / davidonzo / Threat-Intel / master / lists / latestdomains.txt"),
+    ],
+  },
+  {
+    name: "PhishingArmy",
+    isUrlList: false,
+    mirrors: [
+      u("https: / / phishing.army / download / phishing_army_blocklist.txt"),
+      u("https: / / cdn.jsdelivr.net / gh / mitchellkrogza / Phishing.Database@master / phishing-domains-ACTIVE.txt"),
+      u("https: / / fastly.jsdelivr.net / gh / mitchellkrogza / Phishing.Database@master / phishing-domains-ACTIVE.txt"),
+    ],
+  },
+  {
+    name: "URLhaus",
+    isUrlList: true,
+    mirrors: [
+      u("https: / / urlhaus.abuse.ch / downloads / text_online /"),
+      u("https: / / cdn.jsdelivr.net / gh / stamparm / ipsum@master / levels / 3.txt"),
+    ],
+  },
 ];
 
 const DOMAIN_RE = /^[a-z0-9.-]+\.[a-z]{2,}$/;
+const MAX_FEED_HOSTS = 250000;
 
-export async function fetchThreatFeeds() {
-  const allHosts = new Set();
-
-  for (const feed of FEEDS) {
+async function fetchFirstWorkingMirror(mirrors) {
+  for (const url of mirrors) {
     try {
-      const resp = await fetch(feed.url, {
+      const resp = await fetch(url, {
         signal: AbortSignal.timeout(20000),
-        headers: { "User-Agent": "Astra-Browser-Extension/0.6.3" },
+        headers: { "User-Agent": "Astra-Browser-Extension/0.7.4" },
+        cache: "no-store",
       });
       if (!resp.ok) continue;
-
       const text = await resp.text();
-      if (!text || /^\s*<!doctype\s+html/i.test(text) || /^\s*<html/i.test(text)) continue;
-
-      for (let line of text.split(/\r?\n/)) {
-        line = line.trim();
-        if (!line || line.startsWith('#') || line.startsWith('//') || line.startsWith('!')) continue;
-
-        if (feed.isUrlList) {
-          try {
-            const parsed = new URL(line);
-            const h = parsed.hostname.toLowerCase().replace(/^www\./, "");
-            if (h && DOMAIN_RE.test(h)) allHosts.add(h);
-          } catch {}
-        } else {
-          const domain = line.split('/').at(0).toLowerCase().replace(/^www\./, "");
-          if (domain && DOMAIN_RE.test(domain)) allHosts.add(domain);
-        }
+      if (text && text.length >= 80 && !/^\s*<!doctype\s+html/i.test(text) && !/^\s*<html/i.test(text)) {
+        return text;
       }
-    } catch (e) {
-      console.warn(`[Astra] Не удалось загрузить ${feed.name}:`, e.message);
+    } catch {}
+  }
+  return null;
+}
+export async function fetchThreatFeeds() {
+  const allHosts = new Set();
+  let okSources = 0;
+
+  for (const feed of FEEDS) {
+    if (allHosts.size >= MAX_FEED_HOSTS) break;
+    const text = await fetchFirstWorkingMirror(feed.mirrors);
+    if (!text) {
+      console.warn(`[Astra] Все зеркала фида ${feed.name} временно недоступны.`);
+      continue;
+    }
+
+    okSources += 1;
+    for (let line of text.split(/\r?\n/)) {
+      if (allHosts.size >= MAX_FEED_HOSTS) break;
+      line = line.trim();
+      if (!line || line.startsWith('#') || line.startsWith('//') || line.startsWith('!')) continue;
+
+      if (feed.isUrlList) {
+        try {
+          const parsed = new URL(line);
+          const h = parsed.hostname.toLowerCase().replace(/^www\./, "");
+          if (h && DOMAIN_RE.test(h)) allHosts.add(h);
+        } catch {}
+      } else {
+        const cleanToken = line.split(/\s+/).at(0);
+        const domain = cleanToken.split('/').at(0).toLowerCase().replace(/^www\./, "");
+        if (domain && DOMAIN_RE.test(domain)) allHosts.add(domain);
+      }
     }
   }
-  return Array.from(allHosts);
+
+  return {
+    hosts: Array.from(allHosts),
+    okSources,
+    totalSources: FEEDS.length,
+  };
 }
 
 export function checkThreatFeed(host, feedCollection) {

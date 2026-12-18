@@ -1,4 +1,4 @@
-// config.js — Astra · Древо Щит · v0.7.2
+// config.js — Astra · Древо Щит · v0.7.4
 export const DEFAULTS = {
   enabled: true,
   theme: "auto",
@@ -13,6 +13,7 @@ export const DEFAULTS = {
     antiFingerprint: false,
     visibilitySpoof: false,
     webrtcShield: false,
+    blockScripts: false,
     blockDownloads: false,
   },
   siteOverrides: {},
@@ -140,7 +141,6 @@ export const EICAR_SHA256_HASHES = [
   "f8a8830d604843d485b90049173e6c7c8e58d2160c7402364348731f9151654c",
   "e1105070ba828007508566e28a2b8d4c65d192e9eaf3b7868382b7cae747b397"
 ];
-
 const FREE_HOSTING_SUFFIXES = [
   "pages.dev", "vercel.app", "netlify.app", "github.io",
   "workers.dev", "weebly.com", "weeblysite.com", "blogspot.com", "typedream.app"

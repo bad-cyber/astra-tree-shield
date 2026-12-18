@@ -22,6 +22,7 @@
     <div class="status-text">
       <div class="status-title" id="statusTitle">Проверка...</div>
       <div class="status-host" id="statusHost">&mdash;</div>
+      <div class="active-shields-bar" id="activeShieldsBar" style="display:none;"></div>
     </div>
   </section>
 
@@ -33,12 +34,13 @@
 
   <section class="analysis-section" id="analysisSection">
     <div class="analysis-header">
-      <span>📊 Анализ рекламы</span>
+      <span>📊 Анализ страницы</span>
       <button id="refreshAnalysisBtn" class="icon-btn" style="width:24px; height:24px; font-size:12px;">↻</button>
     </div>
+    <div class="analysis-summary" id="analysisSummary" style="display:none;"></div>
     <div class="analysis-tabs">
-      <button class="tab-btn active" data-tab="requests">Запросы (<span id="reqCount">0</span>)</button>
-      <button class="tab-btn" data-tab="dom">Блоки (<span id="domCount">0</span>)</button>
+      <button class="tab-btn active" data-tab="requests">Сеть и URL (<span id="reqCount">0</span>)</button>
+      <button class="tab-btn" data-tab="dom">DOM-блоки (<span id="domCount">0</span>)</button>
     </div>
     <div class="analysis-content" id="analysisContent">
       <ul class="analysis-list" id="reqList"><li class="empty">Загрузка...</li></ul>
@@ -72,6 +74,7 @@
     <label class="switch-row" title="Защита от слежки по Canvas, AudioContext и характеристикам устройства"><span>🧬 Anti-Fingerprinting</span><input type="checkbox" data-mod="antiFingerprint"></label>
     <label class="switch-row" title="Запрещает сайту ставить видео на паузу при переключении вкладки (Page Visibility Spoof)"><span>📺 Анти-пауза видео в фоне</span><input type="checkbox" data-mod="visibilitySpoof"></label>
     <label class="switch-row" title="Скрывает локальный IP-адрес и mDNS-имя устройства в WebRTC, сохраняя звонки через STUN/TURN"><span>🌐 Защита от утечки IP (WebRTC)</span><input type="checkbox" data-mod="webrtcShield"></label>
+    <label class="switch-row" id="blockScriptsRow" data-site-only="true" title="Полностью отключает выполнение JavaScript на этом сайте (аналог NoScript / Brave Block Scripts)"><span>📜 Блокировать скрипты (JS)</span><input type="checkbox" data-mod="blockScripts"></label>
   </section>
 
   <footer class="popup-foot">

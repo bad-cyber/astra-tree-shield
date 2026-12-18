@@ -1,6 +1,6 @@
-/* popup.js — Astra · Древо Щит · v0.7.2
-   Обновление v0.7.2:
-   - B57: Per-Site Shields Overrides — индивидуальные переключатели модулей для текущего сайта с индикацией и сбросом.
+/* popup.js — Astra · Древо Щит · v0.7.4
+   - Per-Site Shields Overrides, включая точечную блокировку скриптов (blockScripts).
+   - Индикатор активных спец-щитов и сводка по категориям перехваченных запросов.
    - Полный отказ от innerHTML в пользу безопасного DOM API.
 */
 import {
@@ -10,6 +10,13 @@ import {
 
 const $ = (sel) => document.querySelector(sel);
 let currentHost = '';
+
+const CATEGORY_META = {
+  ad:      { badge: 'Реклама',    cls: 'ad' },
+  tracker: { badge: 'Трекер',     cls: 'tracker' },
+  script:  { badge: 'JS-блок',    cls: 'script' },
+  privacy: { badge: 'URL-чистка', cls: 'privacy' },
+};
 
 async function safeSend(msg) {
   try { return await chrome.runtime.sendMessage(msg); }
@@ -93,13 +100,36 @@ async function renderAnalysis() {
   if (reqCountEl) reqCountEl.textContent = data.requests.length;
   if (domCountEl) domCountEl.textContent = data.domBlocks.length;
 
+  const summaryEl = $('#analysisSummary');
+  if (summaryEl) {
+    summaryEl.replaceChildren();
+    const s = data.summary || {};
+    const pills = [];
+    if (s.ads > 0) pills.push(`🚫 Реклама: ${s.ads}`);
+    if (s.trackers > 0) pills.push(`🕵️ Трекеры: ${s.trackers}`);
+    if (s.scripts > 0) pills.push(`📜 JS: ${s.scripts}`);
+    if (s.cleaned > 0) pills.push(`🧹 URL-метки: ${s.cleaned}`);
+
+    if (pills.length > 0) {
+      for (const p of pills) {
+        const span = document.createElement('span');
+        span.className = 'summary-pill';
+        span.textContent = p;
+        summaryEl.appendChild(span);
+      }
+      summaryEl.style.display = 'flex';
+    } else {
+      summaryEl.style.display = 'none';
+    }
+  }
+
   const reqList = $('#reqList');
   if (reqList) {
     reqList.replaceChildren();
     if (data.requests.length === 0) {
       const emptyLi = document.createElement('li');
       emptyLi.className = 'empty';
-      emptyLi.textContent = 'Рекламные запросы не найдены';
+      emptyLi.textContent = 'Перехваченных запросов пока нет';
       reqList.appendChild(emptyLi);
     } else {
       data.requests.slice(0, 30).forEach((r) => {
@@ -111,14 +141,18 @@ async function renderAnalysis() {
 
         const filterDiv = document.createElement('div');
         filterDiv.className = 'filter';
-        filterDiv.textContent = r.filter;
 
+        const catMeta = CATEGORY_META[r.category] || CATEGORY_META.ad;
+        const catBadge = document.createElement('span');
+        catBadge.className = `req-cat-badge ${catMeta.cls}`;
+        catBadge.textContent = catMeta.badge;
+
+        filterDiv.append(catBadge, document.createTextNode(r.filter));
         li.append(urlDiv, filterDiv);
         reqList.appendChild(li);
       });
     }
   }
-
   const domList = $('#domList');
   if (domList) {
     domList.replaceChildren();
@@ -169,6 +203,7 @@ async function renderAnalysis() {
           metaDiv.appendChild(badgesSpan);
         }
         li.appendChild(metaDiv);
+
         const actionsDiv = document.createElement('div');
         actionsDiv.className = 'block-actions';
 
@@ -184,7 +219,6 @@ async function renderAnalysis() {
             setTimeout(() => { copyBtn.textContent = '📋 Копировать'; }, 1400);
           }
         });
-
         const ruleBtn = document.createElement('button');
         ruleBtn.type = 'button';
         ruleBtn.className = 'block-act-btn' + (isSaved ? ' saved' : '');
@@ -285,7 +319,7 @@ function renderMetrics(m, warnMB) {
   const t = m.byType || {};
   const parts = [];
   const names = { script: 'Скрипты', image: 'Картинки', stylesheet: 'CSS', xmlhttprequest: 'XHR', fetch: 'Fetch', font: 'Шрифты', media: 'Медиа', other: 'Прочее' };
-  const sortedTypes = Object.entries(t).filter(([, v]) => v && v.bytes > 0).sort((a, b) => b[1].bytes - a[1].bytes);
+  const sortedTypes = Object.entries(t).filter(([, v]) => v && v.bytes > 0).sort((a, b) => b.bytes - a.bytes);
   for (const [k, v] of sortedTypes.slice(0, 4)) parts.push(`${names[k] || k}: ${formatMB(v.bytes)}`);
 
   bd.replaceChildren();
@@ -342,6 +376,43 @@ function updateBlockButtonUI(blockBtn, blocked) {
   blockBtn.style.color = '#fff';
   blockBtn.style.display = '';
 }
+function renderActiveShieldsBar(cfg, host, isSiteWhitelisted) {
+  const bar = $('#activeShieldsBar');
+  if (!bar) return;
+  bar.replaceChildren();
+
+  if (!cfg.enabled) {
+    bar.style.display = 'none';
+    return;
+  }
+
+  const eff = resolveEffectiveModules(cfg, host, isSiteWhitelisted);
+  const chips = [];
+
+  if (isSiteWhitelisted) {
+    chips.push({ text: '🤍 Исключение сайта', strict: false });
+  } else {
+    if (eff.blockScripts) chips.push({ text: '📜 JS заблокирован', strict: true });
+    if (eff.antiFingerprint) chips.push({ text: '🧬 Anti-FP', strict: false });
+    if (eff.webrtcShield) chips.push({ text: '🌐 WebRTC Shield', strict: false });
+    if (eff.visibilitySpoof) chips.push({ text: '📺 Анти-пауза', strict: false });
+    if (eff.ads) chips.push({ text: '🧹 Антитрекинг URL', strict: false });
+  }
+
+  if (chips.length === 0) {
+    bar.style.display = 'none';
+    return;
+  }
+
+  for (const ch of chips) {
+    const span = document.createElement('span');
+    span.className = 'shield-chip' + (ch.strict ? ' strict' : '');
+    span.textContent = ch.text;
+    bar.appendChild(span);
+  }
+  bar.style.display = 'flex';
+}
+
 function syncModuleTogglesUI(cfg, host, isSiteWhitelisted) {
   const effective = resolveEffectiveModules(cfg, host, isSiteWhitelisted);
   const hostOverrides = (host && cfg.siteOverrides?.[host]) || {};
@@ -364,6 +435,11 @@ function syncModuleTogglesUI(cfg, host, isSiteWhitelisted) {
     resetBtn.style.display = hasAnyOverride ? '' : 'none';
   }
 
+  const blockScriptsRow = $('#blockScriptsRow');
+  if (blockScriptsRow) {
+    blockScriptsRow.style.display = host ? '' : 'none';
+  }
+
   document.querySelectorAll('input[data-mod]').forEach((el) => {
     const mod = el.dataset.mod;
     el.checked = !!effective[mod];
@@ -373,6 +449,8 @@ function syncModuleTogglesUI(cfg, host, isSiteWhitelisted) {
       row.classList.toggle('overridden', !!(host && typeof hostOverrides[mod] === 'boolean'));
     }
   });
+
+  renderActiveShieldsBar(cfg, host, isSiteWhitelisted);
 }
 
 async function init() {
@@ -444,14 +522,20 @@ async function init() {
 
   $('#resetSiteOverridesBtn')?.addEventListener('click', async () => {
     if (!currentHost) return;
+    const hadBlockScripts = !!cfg.siteOverrides?.[currentHost]?.blockScripts;
     cfg = await saveConfig({ siteOverrides: { [currentHost]: null } });
     syncModuleTogglesUI(cfg, currentHost, isSiteWhitelisted);
+    if (hadBlockScripts) {
+      const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+      if (tabs.at(0)?.id) chrome.tabs.reload(tabs.at(0).id).catch(() => {});
+    }
   });
 
   document.querySelectorAll('input[data-mod]').forEach((el) => {
     el.addEventListener('change', async () => {
       const mod = el.dataset.mod;
       if (!currentHost) {
+        if (mod === 'blockScripts') return;
         cfg = await saveConfig({ modules: { [mod]: el.checked } });
         syncModuleTogglesUI(cfg, currentHost, isSiteWhitelisted);
         return;
@@ -467,6 +551,13 @@ async function init() {
         siteOverrides: { [currentHost]: Object.keys(nextHostMap).length ? nextHostMap : null }
       });
       syncModuleTogglesUI(cfg, currentHost, isSiteWhitelisted);
+
+      if (mod === 'blockScripts') {
+        const tabs = await chrome.tabs.query({ active: true, currentWindow: true });
+        if (tabs.at(0)?.id) {
+          setTimeout(() => chrome.tabs.reload(tabs.at(0).id).catch(() => {}), 150);
+        }
+      }
     });
   });
 

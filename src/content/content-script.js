@@ -1,4 +1,4 @@
-/* content-script.js — Astra · Древо Щит · v0.7.1
+/* content-script.js — Astra · Древо Щит · v0.7.4
    Компактный входной оркестратор модулей (ui-utils, security-guards, ad-picker, adblock-static, adblock-smart, metrics).
 */
 (() => {
@@ -10,7 +10,53 @@
   const st = A.state;
   let adObserverStarted = false;
 
+  async function injectNoScriptCspEarly() {
+    try {
+      if (!A.isContextValid()) return;
+      const [{ config }, { userWhitelist = [] }] = await Promise.all([
+        chrome.storage.sync.get('config'),
+        chrome.storage.local.get('userWhitelist'),
+      ]);
+      if (!config || config.enabled === false) return;
+      const host = (st.hostname || location.hostname || '').toLowerCase().replace(/^www\./, '');
+      if (!host) return;
+      if (userWhitelist.some((d) => host === d || host.endsWith('.' + d))) return;
+
+      const overrides = config.siteOverrides || {};
+      let blockJs = !!overrides[host]?.blockScripts;
+      if (!blockJs) {
+        const parts = host.split('.');
+        for (let i = 1; i < parts.length - 1; i++) {
+          const parent = parts.slice(i).join('.');
+          if (overrides[parent] && typeof overrides[parent].blockScripts === 'boolean') {
+            blockJs = overrides[parent].blockScripts;
+            break;
+          }
+        }
+      }
+      if (blockJs && document.documentElement && !document.getElementById('astra-noscript-csp')) {
+        const meta = document.createElement('meta');
+        meta.id = 'astra-noscript-csp';
+        meta.httpEquiv = 'Content-Security-Policy';
+        meta.content = "script-src 'none'";
+        document.documentElement.prepend(meta);
+      }
+    } catch {}
+  }
+
+  injectNoScriptCspEarly();
+
+  function stripPingAttributes() {
+    try {
+      const nodes = document.querySelectorAll('a[ping], area[ping]');
+      for (const el of nodes) {
+        el.removeAttribute('ping');
+      }
+    } catch {}
+  }
+
   function runAdblockPass() {
+    stripPingAttributes();
     A.injectAdblockCSS();
     A.scanStaticCssHiddenAds();
     A.hideNativeAds();
@@ -22,7 +68,6 @@
       adObserverStarted = true;
     }
   }
-
   chrome.runtime.onMessage.addListener((msg) => {
     if (msg.type === 'START_PICK') A.startPickMode({ fromContextMenu: !!msg.fromContextMenu });
     if (msg.type === 'USER_BASE_UPDATED') A.applyUserAdBase();
@@ -49,6 +94,7 @@
       }
     });
   }
+
   async function init() {
     try {
       if (A.isContextValid()) {
@@ -89,7 +135,10 @@
 
     if (document.readyState === 'loading') {
       document.addEventListener('DOMContentLoaded', () => {
-        if (A.state.runtimeCfg.modules.ads) A.analyzeDomAds();
+        if (A.state.runtimeCfg.modules.ads) {
+          stripPingAttributes();
+          A.analyzeDomAds();
+        }
         if (A.state.runtimeCfg.modules.phishing) A.scanPagePhishingHeuristics();
       }, { once: true });
     }
@@ -98,7 +147,10 @@
       if (A.state.runtimeCfg.modules.phishing) A.scanPagePhishingHeuristics();
     }, 500);
     new MutationObserver(() => {
-      if (A.state.runtimeCfg.modules.ads) A.analyzeDomAds();
+      if (A.state.runtimeCfg.modules.ads) {
+        stripPingAttributes();
+        A.analyzeDomAds();
+      }
       debouncedHeuristics();
     }).observe(document.documentElement, { childList: true, subtree: true });
   }

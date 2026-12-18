@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Astra — Древо Щит",
   "short_name": "Astra",
-  "version": "0.7.2",
+  "version": "0.7.4",
   "description": "Бесплатный щит безопасности. Защита от фишинга, майнеров, Pop-Under, WebRTC IP-утечек, трекеров и рекламы с гибкими правилами для каждого сайта.",
   "author": "Alexander Emelyanov, Nikita Emelyanov",
   "icons": {
@@ -41,7 +41,8 @@
     "downloads",
     "alarms",
     "webRequest",
-    "contextMenus"
+    "contextMenus",
+    "privacy"
   ],
   "host_permissions": ["<all_urls>"],
   "content_scripts": [
